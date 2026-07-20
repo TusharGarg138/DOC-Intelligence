@@ -23,15 +23,6 @@
 - 📈 RAG evaluation using RAGAS
 - 🚀 Fast and lightweight FastAPI backend
 
----
-
-# 📸 Demo
-
-> Replace the placeholders below with screenshots of your application.
-
-| Upload Document | Chat with PDF | Dashboard |
-|-----------------|---------------|-----------|
-| ![](screenshots/upload.png) | ![](screenshots/chat.png) | ![](screenshots/dashboard.png) |
 
 ---
 
