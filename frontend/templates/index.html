@@ -1,0 +1,399 @@
+﻿<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Document Intelligence Platform</title>
+    <link rel="stylesheet" href="/static/styles.css">
+  </head>
+  <body class="theme-neon motion-on">
+    <div class="ambient-grid"></div>
+    <main class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-mark">DI</span>
+          <div>
+            <h1>Doc Intelligence</h1>
+            <p>Ask, summarize, extract.</p>
+          </div>
+        </div>
+
+        <section class="control-deck">
+          <label class="switch-row">
+            <span>Neon mode</span>
+            <input id="themeToggle" type="checkbox" checked>
+            <i></i>
+          </label>
+          <label class="switch-row">
+            <span>Motion</span>
+            <input id="motionToggle" type="checkbox" checked>
+            <i></i>
+          </label>
+        </section>
+
+        <section class="upload-box">
+          <label id="dropZone" class="drop-zone" for="fileInput">
+            <span class="upload-icon">+</span>
+            <strong id="fileLabel">Drop a PDF or browse</strong>
+            <small>Supports any PDF - research papers, legal docs, textbooks, reports</small>
+          </label>
+          <input id="fileInput" type="file" accept="application/pdf" hidden>
+          <div id="uploadProgress" class="progress hidden"><span></span></div>
+          <p id="uploadStatus" class="status-line"></p>
+        </section>
+
+        <section class="documents-panel">
+          <h2>Documents</h2>
+          <div id="documents" class="document-list"></div>
+        </section>
+
+        <section class="quality-panel">
+          <h2>Quality</h2>
+          <div id="qualityContent"><p>Run evaluation/run_ragas.py to see quality metrics</p></div>
+        </section>
+      </aside>
+
+      <section class="workspace">
+        <header class="topbar">
+          <div class="active-doc">
+            <strong id="activeDocName">No document selected</strong>
+            <span id="activeDocId">Upload a PDF to begin</span>
+          </div>
+          <nav class="tabs">
+            <button class="tab active" data-tab="chat">Chat</button>
+            <button class="tab" data-tab="summary">Summary</button>
+            <button class="tab" data-tab="dashboard">Dashboard</button>
+          </nav>
+        </header>
+
+        <section id="chatTab" class="tab-panel visible">
+          <div id="messages" class="messages">
+            <div class="empty-state">Upload any PDF and start asking questions</div>
+          </div>
+          <form id="askForm" class="ask-form">
+            <input id="questionInput" type="text" placeholder="Ask about this document" disabled>
+            <button type="submit" disabled>Ask</button>
+          </form>
+        </section>
+
+        <section id="summaryTab" class="tab-panel">
+          <div class="panel-header">
+            <h2>Summary</h2>
+            <button id="regenerateSummary" class="secondary hidden">Regenerate</button>
+          </div>
+          <button id="generateSummary" class="primary">Generate Summary</button>
+          <div id="summaryContent" class="content-area"></div>
+        </section>
+
+        <section id="dashboardTab" class="tab-panel">
+          <div class="panel-header">
+            <h2>Dashboard</h2>
+            <button id="extractDashboard" class="primary">Extract Data & Charts</button>
+          </div>
+          <div id="dashboardContent" class="content-area"></div>
+        </section>
+      </section>
+
+      <aside id="citationsPanel" class="citations hidden">
+        <div class="citations-header">
+          <h2>Citations</h2>
+          <button id="closeCitations" class="icon-button">x</button>
+        </div>
+        <div id="citationsContent" class="citation-list"></div>
+      </aside>
+    </main>
+
+    <script>
+      const state = {
+        documents: [],
+        activeDocId: null,
+        activeDoc: null,
+        messages: [],
+      }
+
+      const els = {
+        fileInput: document.getElementById('fileInput'),
+        fileLabel: document.getElementById('fileLabel'),
+        dropZone: document.getElementById('dropZone'),
+        uploadProgress: document.getElementById('uploadProgress'),
+        uploadStatus: document.getElementById('uploadStatus'),
+        documents: document.getElementById('documents'),
+        activeDocName: document.getElementById('activeDocName'),
+        activeDocId: document.getElementById('activeDocId'),
+        messages: document.getElementById('messages'),
+        askForm: document.getElementById('askForm'),
+        questionInput: document.getElementById('questionInput'),
+        summaryContent: document.getElementById('summaryContent'),
+        generateSummary: document.getElementById('generateSummary'),
+        regenerateSummary: document.getElementById('regenerateSummary'),
+        dashboardContent: document.getElementById('dashboardContent'),
+        extractDashboard: document.getElementById('extractDashboard'),
+        citationsPanel: document.getElementById('citationsPanel'),
+        citationsContent: document.getElementById('citationsContent'),
+        closeCitations: document.getElementById('closeCitations'),
+        qualityContent: document.getElementById('qualityContent'),
+        themeToggle: document.getElementById('themeToggle'),
+        motionToggle: document.getElementById('motionToggle'),
+      }
+
+      const escapeHtml = (value) => String(value || '').replace(/[&<>'"]/g, (char) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;'
+      }[char]))
+
+      async function api(path, options = {}) {
+        const response = await fetch(path, options)
+        const data = await response.json().catch(() => ({ detail: 'Invalid response' }))
+        if (!response.ok) throw new Error(data.detail || 'Request failed')
+        return data
+      }
+
+      async function loadDocuments() {
+        try {
+          state.documents = await api('/api/documents')
+          if (!state.activeDocId && state.documents[0]) selectDocument(state.documents[0].doc_id)
+          renderDocuments()
+        } catch (error) {
+          els.documents.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`
+        }
+      }
+
+      function renderDocuments() {
+        if (state.documents.length === 0) {
+          els.documents.innerHTML = '<p class="muted">No documents uploaded yet.</p>'
+          return
+        }
+        els.documents.innerHTML = state.documents.map((doc) => `
+          <button class="doc-button ${doc.doc_id === state.activeDocId ? 'active' : ''}" data-doc-id="${doc.doc_id}">
+            <b>PDF</b>
+            <span><strong>${escapeHtml(doc.filename)}</strong><small>${doc.page_count} pages, ${doc.chunk_count} chunks</small></span>
+          </button>
+        `).join('')
+        document.querySelectorAll('[data-doc-id]').forEach((button) => {
+          button.addEventListener('click', () => selectDocument(button.dataset.docId))
+        })
+      }
+
+      function selectDocument(docId) {
+        state.activeDocId = docId
+        state.activeDoc = state.documents.find((doc) => doc.doc_id === docId)
+        state.messages = []
+        els.activeDocName.textContent = state.activeDoc?.filename || 'No document selected'
+        els.activeDocId.textContent = state.activeDoc?.doc_id || 'Upload a PDF to begin'
+        els.questionInput.disabled = !docId
+        els.askForm.querySelector('button').disabled = !docId
+        els.summaryContent.innerHTML = ''
+        els.dashboardContent.innerHTML = ''
+        els.generateSummary.classList.remove('hidden')
+        els.regenerateSummary.classList.add('hidden')
+        hideCitations()
+        renderMessages()
+        renderDocuments()
+      }
+
+      async function uploadFile(file) {
+        if (!file) return
+        els.fileLabel.textContent = file.name
+        els.uploadStatus.textContent = 'Uploading and indexing...'
+        els.uploadStatus.className = 'status-line'
+        els.uploadProgress.classList.remove('hidden')
+        els.uploadProgress.querySelector('span').style.width = '60%'
+        const form = new FormData()
+        form.append('file', file)
+        try {
+          const doc = await api('/api/upload', { method: 'POST', body: form })
+          els.uploadProgress.querySelector('span').style.width = '100%'
+          els.uploadStatus.textContent = 'Upload complete'
+          await loadDocuments()
+          selectDocument(doc.doc_id)
+        } catch (error) {
+          els.uploadStatus.textContent = error.message
+          els.uploadStatus.className = 'status-line error'
+        }
+      }
+
+      function renderMessages() {
+        if (!state.activeDocId) {
+          els.messages.innerHTML = '<div class="empty-state">Upload any PDF and start asking questions</div>'
+          return
+        }
+        if (state.messages.length === 0) {
+          els.messages.innerHTML = '<div class="empty-state">Ask a question about the selected document.</div>'
+          return
+        }
+        els.messages.innerHTML = state.messages.map((message, index) => `
+          <div class="message-row ${message.role}">
+            <div class="message ${message.role}">
+              ${message.loading ? '<div class="typing"><span></span><span></span><span></span></div>' : `<p>${escapeHtml(message.text)}</p>`}
+              ${message.role === 'assistant' && !message.loading ? `<button class="source-button" data-message-index="${index}">Sources (${message.citations?.length || 0})</button>` : ''}
+            </div>
+          </div>
+        `).join('')
+        document.querySelectorAll('[data-message-index]').forEach((button) => {
+          button.addEventListener('click', () => showCitations(state.messages[Number(button.dataset.messageIndex)].citations || []))
+        })
+        els.messages.scrollTop = els.messages.scrollHeight
+      }
+
+      async function askQuestion(event) {
+        event.preventDefault()
+        const question = els.questionInput.value.trim()
+        if (!question || !state.activeDocId) return
+        els.questionInput.value = ''
+        state.messages.push({ role: 'user', text: question })
+        state.messages.push({ role: 'assistant', text: '', citations: [], loading: true })
+        renderMessages()
+        try {
+          const data = await api('/api/ask', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ doc_id: state.activeDocId, question }),
+          })
+          state.messages.pop()
+          state.messages.push({ role: 'assistant', text: data.answer, citations: data.citations })
+          renderMessages()
+          showCitations(data.citations)
+        } catch (error) {
+          state.messages.pop()
+          state.messages.push({ role: 'assistant', text: error.message, citations: [] })
+          renderMessages()
+        }
+      }
+
+      function showCitations(citations) {
+        els.citationsPanel.classList.remove('hidden')
+        if (!citations.length) {
+          els.citationsContent.innerHTML = '<p class="muted">No citations available.</p>'
+          return
+        }
+        els.citationsContent.innerHTML = citations.map((citation) => {
+          const score = Number(citation.relevance_score || 0)
+          const level = score > 0.8 ? 'green' : score >= 0.5 ? 'yellow' : 'red'
+          const snippet = String(citation.snippet || '').slice(0, 180)
+          return `
+            <article class="citation-card">
+              <div class="citation-title"><strong>Page ${citation.page_number}</strong><span>${Math.round(score * 100)}%</span></div>
+              <div class="relevance"><span class="${level}" style="width:${Math.max(score * 100, 4)}%"></span></div>
+              <p>${escapeHtml(snippet)}${citation.snippet?.length > 180 ? '...' : ''}</p>
+            </article>
+          `
+        }).join('')
+      }
+
+      function hideCitations() {
+        els.citationsPanel.classList.add('hidden')
+        els.citationsContent.innerHTML = ''
+      }
+
+      async function generateSummary(regenerate = false) {
+        if (!state.activeDocId) return
+        els.summaryContent.innerHTML = skeleton(4)
+        try {
+          if (regenerate) await api(`/api/summary/${state.activeDocId}/cache`, { method: 'DELETE' })
+          const summary = await api(`/api/summary/${state.activeDocId}`)
+          els.generateSummary.classList.add('hidden')
+          els.regenerateSummary.classList.remove('hidden')
+          els.summaryContent.innerHTML = `
+            <section class="result-panel overview-panel"><h3>Overview</h3><p>${escapeHtml(summary.overview)}</p></section>
+            <section class="result-panel"><h3>Highlights</h3><div class="chips blue">${chips(summary.highlights)}</div></section>
+            <section class="result-panel"><h3>Key Details</h3><div class="chips gray">${chips(summary.key_details)}</div></section>
+            <section class="result-panel"><h3>Takeaways</h3><div class="chips green">${chips(summary.takeaways)}</div></section>
+          `
+        } catch (error) {
+          els.summaryContent.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`
+        }
+      }
+
+      async function extractDashboard() {
+        if (!state.activeDocId) return
+        els.dashboardContent.innerHTML = skeleton(3)
+        try {
+          const data = await api(`/api/dashboard/${state.activeDocId}`)
+          const hasData = data.metrics.length || data.key_facts.length || data.tables.length
+          if (!hasData) {
+            els.dashboardContent.innerHTML = '<p class="muted">No structured data found in this document - try asking questions instead</p>'
+            return
+          }
+          els.dashboardContent.innerHTML = `
+            ${data.key_facts.length ? `<section class="result-panel"><h3>Key Facts</h3><div class="fact-grid">${data.key_facts.map((fact) => `<div class="fact-card"><span>${escapeHtml(fact.label)}</span><strong>${escapeHtml(fact.value)}</strong></div>`).join('')}</div></section>` : ''}
+            ${data.metrics.length ? `<section class="result-panel"><h3>Metrics</h3><div class="fact-grid">${data.metrics.map((metric) => `<div class="fact-card"><span>${escapeHtml(metric.name)}</span><strong>${escapeHtml(metric.value)} ${escapeHtml(metric.unit)}</strong><small>${escapeHtml(metric.context)}</small></div>`).join('')}</div>${barChart(data.metrics)}</section>` : ''}
+            ${data.tables.length ? `<section class="result-panel"><h3>Tables</h3>${data.tables.map(renderTable).join('')}</section>` : ''}
+          `
+        } catch (error) {
+          els.dashboardContent.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`
+        }
+      }
+
+      function chips(items) {
+        return (items || []).map((item) => `<span>${escapeHtml(item)}</span>`).join('')
+      }
+
+      function skeleton(count) {
+        return Array.from({ length: count }, () => '<div class="skeleton"></div>').join('')
+      }
+
+      function barChart(metrics) {
+        const max = Math.max(...metrics.map((metric) => Number(metric.value) || 0), 1)
+        return `<div class="bars">${metrics.map((metric) => {
+          const value = Number(metric.value) || 0
+          return `<div class="bar-row"><span>${escapeHtml(metric.name)}</span><div><i style="width:${Math.max((value / max) * 100, 3)}%"></i></div><strong>${escapeHtml(value)}</strong></div>`
+        }).join('')}</div>`
+      }
+
+      function renderTable(table) {
+        return `
+          <div class="table-wrap">
+            <h4>${escapeHtml(table.title)}</h4>
+            <table>
+              <thead><tr>${table.headers.map((header) => `<th>${escapeHtml(header)}</th>`).join('')}</tr></thead>
+              <tbody>${table.rows.map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`).join('')}</tbody>
+            </table>
+          </div>
+        `
+      }
+
+      async function loadQuality() {
+        try {
+          const data = await api('/api/quality')
+          if (!data.scores) return
+          els.qualityContent.innerHTML = Object.entries({ faithfulness: 'Faithfulness', answer_relevancy: 'Answer Relevancy', context_precision: 'Context Precision' }).map(([key, label]) => {
+            const value = Number(data.scores[key] || 0)
+            return `<div class="quality-row"><span>${label}</span><strong>${value.toFixed(2)}</strong><div><i style="width:${Math.min(value * 100, 100)}%"></i></div></div>`
+          }).join('') + '<p>Quality scores from last RAGAS evaluation</p>'
+        } catch (_) {}
+      }
+
+      document.querySelectorAll('.tab').forEach((button) => {
+        button.addEventListener('click', () => {
+          document.querySelectorAll('.tab').forEach((item) => item.classList.remove('active'))
+          document.querySelectorAll('.tab-panel').forEach((item) => item.classList.remove('visible'))
+          button.classList.add('active')
+          document.getElementById(`${button.dataset.tab}Tab`).classList.add('visible')
+          if (button.dataset.tab !== 'chat') hideCitations()
+        })
+      })
+
+      els.fileInput.addEventListener('change', (event) => uploadFile(event.target.files[0]))
+      els.dropZone.addEventListener('drop', (event) => {
+        event.preventDefault()
+        uploadFile(event.dataTransfer.files[0])
+      })
+      els.dropZone.addEventListener('dragover', (event) => event.preventDefault())
+      els.askForm.addEventListener('submit', askQuestion)
+      els.generateSummary.addEventListener('click', () => generateSummary(false))
+      els.regenerateSummary.addEventListener('click', () => generateSummary(true))
+      els.extractDashboard.addEventListener('click', extractDashboard)
+      els.closeCitations.addEventListener('click', hideCitations)
+      els.themeToggle.addEventListener('change', () => {
+        document.body.classList.toggle('theme-neon', els.themeToggle.checked)
+        document.body.classList.toggle('theme-focus', !els.themeToggle.checked)
+      })
+      els.motionToggle.addEventListener('change', () => {
+        document.body.classList.toggle('motion-on', els.motionToggle.checked)
+        document.body.classList.toggle('motion-off', !els.motionToggle.checked)
+      })
+
+      loadDocuments()
+      loadQuality()
+    </script>
+  </body>
+</html>

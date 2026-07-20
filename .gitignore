@@ -1,0 +1,12 @@
+backend/venv/
+backend/.env
+backend/uploads/*.pdf
+backend/chroma_db/
+backend/metadata/*.json
+backend/cache/*.json
+frontend/node_modules/
+frontend/dist/
+evaluation/results_*.json
+
+frontend/venv/
+frontend/__pycache__/

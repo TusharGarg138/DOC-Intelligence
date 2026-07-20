@@ -1,0 +1,7 @@
+cd E:\doc-intelligence\backend
+>> venv\Scripts\activate
+>> uvicorn main:app --reload --port 8000
+
+cd E:\doc-intelligence\frontend
+>> venv\Scripts\activate
+>> python app.py
